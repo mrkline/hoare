@@ -2,14 +2,11 @@
 -- with closeable channels.
 module Control.Concurrent.Channel(
     Channel (..),
-    TryRead (..),
-    TryWrite (..),
-    readChannel,
+    Tried (..),
     drainChannel,
     writeChannel',
     evalWriteChannel,
     evalWriteChannel',
-    tryWriteChannel,
     consumeChannel,
     stateConsumeChannel,
     feedChannel,
@@ -22,13 +19,13 @@ import Control.Concurrent.Async
 import Control.Concurrent.Channel.Try
 import Control.Concurrent.STM
 import Control.Concurrent.TBCQueue
-import Control.Exception
+import Control.Exception (evaluate, finally)
 import Control.DeepSeq
 import Control.Monad
 
 class Channel c where
-    -- | Reads the channel without blocking, producing a value, empty, or closed.
-    tryReadChannel :: c a -> STM (TryRead a)
+    -- | Reads from the channel, returning Nothing if it is empty and closed.
+    readChannel :: c a -> STM (Maybe a)
 
     -- | Writes the given value to the channel if it's still open.
     --
@@ -46,7 +43,7 @@ class Channel c where
     isFullChannel :: c a -> STM Bool
 
 instance Channel TBCQueue where
-    tryReadChannel = tryReadTBCQueue
+    readChannel = readTBCQueue
 
     writeChannel = writeTBCQueue
 
@@ -60,15 +57,6 @@ instance Channel TBCQueue where
 
 -- More to follow? A TMVar-like closeable slot?
 
--- | Reads from the channel, blocking if it is empty.
---   Returns @Nothing@ if the channel is empty and closed.
-readChannel :: (Channel c) => c a -> STM (Maybe a)
-readChannel c = tryReadChannel c >>= \case
-    Ready v -> pure $ Just v
-    Empty -> retry
-    ReadClosed -> pure Nothing
-{-# INLINE readChannel #-}
-
 -- | Drains the channel, blocking it if is empty.
 --   Returns @[]@ if the channel is empty and closed.
 --
@@ -76,20 +64,11 @@ readChannel c = tryReadChannel c >>= \case
 --   like a @send()@ syscall.
 drainChannel :: (Channel c) => c a -> STM [a]
 drainChannel c = go [] where
-    go acc = tryReadChannel c >>= \case
-        Ready v -> go (v : acc)
-        Empty -> if null acc then retry else pure (reverse acc)
-        ReadClosed -> pure (reverse acc)
+    go acc = try (readChannel c) >>= \case
+        Done (Just v) -> go (v : acc)
+        Done Nothing -> pure (reverse acc)
+        Blocked -> if null acc then retry else pure (reverse acc)
 {-# INLINEABLE drainChannel #-}
-
-tryWriteChannel :: (Channel c) => c a -> a -> STM TryWrite
-tryWriteChannel c v = do
-    full <- isFullChannel c
-    if full
-        then pure Full
-        else do
-            wrote <- writeChannel c v
-            pure $ if wrote then Wrote else WriteClosed
 
 -- | Writes to the channel, asserting that it hasn't been closed.
 --

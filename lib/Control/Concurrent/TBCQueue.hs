@@ -3,7 +3,7 @@ module Control.Concurrent.TBCQueue(
     TBCQueue,
     newTBCQueue,
     newTBCQueueIO,
-    tryReadTBCQueue,
+    readTBCQueue,
     writeTBCQueue,
     closeTBCQueue,
     isOpenTBCQueue,
@@ -13,7 +13,6 @@ module Control.Concurrent.TBCQueue(
     lengthTBCQueue
 ) where
 
-import Control.Concurrent.Channel.Try
 import Control.Concurrent.STM
 import Control.Monad
 import Numeric.Natural
@@ -29,17 +28,17 @@ newTBCQueue n = TBCQueue <$> newTBQueue n <*> newTVar True
 newTBCQueueIO :: Natural -> IO (TBCQueue a)
 newTBCQueueIO = atomically . newTBCQueue
 
--- | Reads the queue without blocking, producing a value, empty, or closed.
-tryReadTBCQueue :: TBCQueue a -> STM (TryRead a)
-tryReadTBCQueue c = do
+-- | Reads a value from the queue, returning Nothing if it is empty and closed.
+readTBCQueue :: TBCQueue a -> STM (Maybe a)
+readTBCQueue c = do
     mv <- tryReadTBQueue c.q
     case mv of
-        Just v -> pure $ Ready v
+        Just v -> pure $ Just v
         Nothing -> do
             stillOpen <- readTVar c.open
             if stillOpen
-                then pure Empty
-                else pure ReadClosed
+                then retry
+                else pure Nothing
 
 -- | Writes the given value to the queue if it's still open.
 --
