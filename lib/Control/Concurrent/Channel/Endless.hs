@@ -7,7 +7,9 @@
 module Control.Concurrent.Channel.Endless(
     Channel (..),
     evalWriteChannel,
+    evalOverwriteChannel,
     consumeChannel,
+    stateConsumeChannel,
     feedChannel,
     evalFeedChannel,
     pipeline,
@@ -21,19 +23,40 @@ import Control.DeepSeq
 import Control.Monad
 
 class Channel c where
+    -- | Reads the next value, blocking if empty.
     readChannel :: c a -> STM a
 
+    -- | Writes the next value, blocking until full.
     writeChannel :: c a -> a -> STM ()
+
+    -- | Writes the next value, returning the oldest if the channel was full.
+    overwriteChannel :: c a -> a -> STM (Maybe a)
 
 instance Channel TBQueue where
     readChannel = readTBQueue
 
     writeChannel = writeTBQueue
 
+    overwriteChannel c v = do
+        wasFull <- isFullTBQueue c
+        if wasFull
+            then do
+                o <- readTBQueue c
+                writeTBQueue c v
+                pure $ Just o
+            else do
+                writeTBQueue c v
+                pure Nothing
+
 instance Channel TMVar where
     readChannel = takeTMVar
 
-    writeChannel = writeTMVar
+    writeChannel = putTMVar
+
+    overwriteChannel c v = do
+        o <- tryTakeTMVar c
+        putTMVar c v
+        pure o
 
 evalWriteChannel :: (Channel c, NFData a) => c a -> a -> IO ()
 evalWriteChannel c v = do
@@ -41,8 +64,20 @@ evalWriteChannel c v = do
     atomically $ writeChannel c v'
 {-# INLINE evalWriteChannel #-}
 
+evalOverwriteChannel :: (Channel c, NFData a) => c a -> a -> IO (Maybe a)
+evalOverwriteChannel c v = do
+    v' <- evaluate $ force v
+    atomically $ overwriteChannel c v'
+{-# INLINE evalOverwriteChannel #-}
+
 consumeChannel :: (Channel c) => c a -> (a -> IO ()) -> IO ()
 consumeChannel c f = forever $ atomically (readChannel c) >>= f
+
+stateConsumeChannel :: (Channel c) => c a -> s -> (s -> a -> IO s) -> IO ()
+stateConsumeChannel c !state f = do
+    v <- atomically (readChannel c)
+    next <- f state v
+    stateConsumeChannel c next f
 
 feedChannel :: (Channel c) => c a -> IO a -> IO ()
 feedChannel c f = forever $ f >>= atomically . writeChannel c

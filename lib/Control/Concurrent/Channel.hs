@@ -2,11 +2,14 @@
 -- with closeable channels.
 module Control.Concurrent.Channel(
     Channel (..),
-    Tried (..),
+    OverwriteResult (..),
     drainChannel,
     writeChannel',
     evalWriteChannel,
     evalWriteChannel',
+    overwriteChannel',
+    evalOverwriteChannel,
+    evalOverwriteChannel',
     consumeChannel,
     stateConsumeChannel,
     feedChannel,
@@ -16,21 +19,30 @@ module Control.Concurrent.Channel(
 ) where
 
 import Control.Concurrent.Async
+import Control.Concurrent.Channel.Overwrite
 import Control.Concurrent.Channel.Try
 import Control.Concurrent.STM
 import Control.Concurrent.TBCQueue
+import Control.Concurrent.TCSlot
 import Control.Exception (evaluate, finally)
 import Control.DeepSeq
 import Control.Monad
+import Data.Function (fix)
 
 class Channel c where
-    -- | Reads from the channel, returning Nothing if it is empty and closed.
+    -- | Reads from the channel, blocking if empty,
+    -- and returning Nothing if it is empty and closed.
     readChannel :: c a -> STM (Maybe a)
 
-    -- | Writes the given value to the channel if it's still open.
+    -- | Writes the given value to the channel if it's still open, blocking if full.
     --
     -- Returns whether the channel is still open so producers know when consumers no longer care.
     writeChannel :: c a -> a -> STM Bool
+
+    -- | Writes the given value to the channel if it's still open.
+    --
+    -- When the channel is full, removes and returns the oldest value.
+    overwriteChannel :: c a -> a -> STM (OverwriteResult a)
 
     -- | Closes the channel so that future writes are no-ops and readers get @Nothing@
     -- after all values currently inside have been read.
@@ -44,20 +56,23 @@ class Channel c where
 
 instance Channel TBCQueue where
     readChannel = readTBCQueue
-
     writeChannel = writeTBCQueue
-
+    overwriteChannel = overwriteTBCQueue
     closeChannel = closeTBCQueue
-
     isEmptyChannel = isEmptyTBCQueue
-
     isClosedChannel = isClosedTBCQueue
-
     isFullChannel = isFullTBCQueue
 
--- More to follow? A TMVar-like closeable slot?
+instance Channel TCSlot where
+    readChannel = readTCSlot
+    writeChannel = writeTCSlot
+    overwriteChannel = overwriteTCSlot
+    closeChannel = closeTCSlot
+    isEmptyChannel = isEmptyTCSlot
+    isClosedChannel = isClosedTCSlot
+    isFullChannel = isFullTCSlot
 
--- | Drains the channel, blocking it if is empty.
+-- | Drains the channel, blocking if it is empty.
 --   Returns @[]@ if the channel is empty and closed.
 --
 --   Useful for accumulating values to pass in bulk to an expensive operation,
@@ -97,15 +112,37 @@ evalWriteChannel' c v = do
     atomically $ writeChannel' c v'
 {-# INLINE evalWriteChannel' #-}
 
--- | Consume the given channel until it closes,
--- passing values to the given action and collecting its results.
-consumeChannel :: (Channel c, Monoid m) => c a -> (a -> IO m) -> IO m
-consumeChannel c f = go mempty where
-    go !acc = atomically (readChannel c) >>= \case
-        Just v -> do
-            res <- f v
-            go $ acc <> res
-        Nothing -> pure acc
+-- | Overwrites the channel, asserting that it hasn't been closed
+-- and returning any overwritten value.
+--
+-- Useful in situations where only the writer closes the channel (when finished).
+overwriteChannel' :: (Channel c) => c a -> a -> STM (Maybe a)
+overwriteChannel' c v = overwriteChannel c v >>= \case
+    Wrote -> pure Nothing
+    Overwrote o -> pure $ Just o
+    Closed -> error "absurd: overwriteChannel' on closed channel"
+
+-- | Force a value to normal form before overwriting the given channel with it.
+evalOverwriteChannel :: (Channel c, NFData a) => c a -> a -> IO (OverwriteResult a)
+evalOverwriteChannel c v = do
+    v' <- evaluate $ force v
+    atomically $ overwriteChannel c v'
+{-# INLINE evalOverwriteChannel #-}
+
+-- | `overwriteChannel'` meets `evalOverwriteChannel`
+evalOverwriteChannel' :: (Channel c, NFData a) => c a -> a -> IO (Maybe a)
+evalOverwriteChannel' c v = do
+    v' <- evaluate $ force v
+    atomically $ overwriteChannel' c v'
+{-# INLINE evalOverwriteChannel' #-}
+
+-- | Consume the given channel until it closes, passing values to the given action.
+--
+-- See @stateConsumeChannel@ to accumulate state at each step.
+consumeChannel :: (Channel c) => c a -> (a -> IO ()) -> IO ()
+consumeChannel c f = fix $ \loop -> atomically (readChannel c) >>= \case
+    Just v -> f v >> loop
+    Nothing -> pure ()
 
 -- | Consume the given channel until it closes,
 -- with each action updating some state. Returns the final state.

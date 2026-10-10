@@ -5,6 +5,7 @@ module Control.Concurrent.TBCQueue(
     newTBCQueueIO,
     readTBCQueue,
     writeTBCQueue,
+    overwriteTBCQueue,
     closeTBCQueue,
     isOpenTBCQueue,
     isClosedTBCQueue,
@@ -13,6 +14,7 @@ module Control.Concurrent.TBCQueue(
     lengthTBCQueue
 ) where
 
+import Control.Concurrent.Channel.Overwrite
 import Control.Concurrent.STM
 import Control.Monad
 import Numeric.Natural
@@ -28,29 +30,37 @@ newTBCQueue n = TBCQueue <$> newTBQueue n <*> newTVar True
 newTBCQueueIO :: Natural -> IO (TBCQueue a)
 newTBCQueueIO = atomically . newTBCQueue
 
--- | Reads a value from the queue, returning Nothing if it is empty and closed.
 readTBCQueue :: TBCQueue a -> STM (Maybe a)
-readTBCQueue c = do
-    mv <- tryReadTBQueue c.q
-    case mv of
-        Just v -> pure $ Just v
-        Nothing -> do
-            stillOpen <- readTVar c.open
-            if stillOpen
-                then retry
-                else pure Nothing
+readTBCQueue c = tryReadTBQueue c.q >>= \case
+    Just v -> pure $ Just v
+    Nothing -> do
+        stillOpen <- readTVar c.open
+        if stillOpen
+            then retry
+            else pure Nothing
 
--- | Writes the given value to the queue if it's still open.
---
--- Returns whether the queue is still open so producers know when consumers no longer care.
 writeTBCQueue :: TBCQueue a -> a -> STM Bool
 writeTBCQueue c !v = do
     stillOpen <- readTVar c.open
     when stillOpen $ writeTBQueue c.q v
     pure stillOpen
 
--- | Closes the queue so that future writes are no-ops and readers get @Nothing@
--- after all values currently inside have been read.
+overwriteTBCQueue :: TBCQueue a -> a -> STM (OverwriteResult a)
+overwriteTBCQueue c !v = do
+    stillOpen <- readTVar c.open
+    if stillOpen
+        then do
+            wasFull <- isFullTBQueue c.q
+            if wasFull
+                then do
+                    o <- readTBQueue c.q
+                    writeTBQueue c.q v
+                    pure $ Overwrote o
+                else do
+                    writeTBQueue c.q v
+                    pure Wrote
+        else pure Closed
+
 closeTBCQueue :: TBCQueue a -> STM ()
 closeTBCQueue c = writeTVar c.open False
 
