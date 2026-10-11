@@ -3,7 +3,6 @@
 module Control.Concurrent.Channel(
     Channel (..),
     OverwriteResult (..),
-    drainChannel,
     writeChannel',
     evalWriteChannel,
     evalWriteChannel',
@@ -20,7 +19,6 @@ module Control.Concurrent.Channel(
 
 import Control.Concurrent.Async
 import Control.Concurrent.Channel.Overwrite
-import Control.Concurrent.Channel.Try
 import Control.Concurrent.STM
 import Control.Concurrent.TBCQueue
 import Control.Concurrent.TCSlot
@@ -28,11 +26,19 @@ import Control.Exception (evaluate, finally)
 import Control.DeepSeq
 import Control.Monad
 import Data.Function (fix)
+import Data.Maybe (maybeToList)
 
 class Channel c where
     -- | Reads from the channel, blocking if empty,
     -- and returning Nothing if it is empty and closed.
     readChannel :: c a -> STM (Maybe a)
+
+    -- | Drains the channel, blocking if it is empty.
+    --   Returns @[]@ if the channel is empty and closed.
+    --
+    --   Useful for accumulating values to pass in bulk to an expensive operation,
+    --   like a @send()@ syscall.
+    drainChannel :: c a -> STM [a]
 
     -- | Writes the given value to the channel if it's still open, blocking if full.
     --
@@ -56,6 +62,7 @@ class Channel c where
 
 instance Channel TBCQueue where
     readChannel = readTBCQueue
+    drainChannel = drainTBCQueue
     writeChannel = writeTBCQueue
     overwriteChannel = overwriteTBCQueue
     closeChannel = closeTBCQueue
@@ -65,25 +72,13 @@ instance Channel TBCQueue where
 
 instance Channel TCSlot where
     readChannel = readTCSlot
+    drainChannel = fmap maybeToList <$> readTCSlot
     writeChannel = writeTCSlot
     overwriteChannel = overwriteTCSlot
     closeChannel = closeTCSlot
     isEmptyChannel = isEmptyTCSlot
     isClosedChannel = isClosedTCSlot
     isFullChannel = isFullTCSlot
-
--- | Drains the channel, blocking if it is empty.
---   Returns @[]@ if the channel is empty and closed.
---
---   Useful for accumulating values to pass in bulk to an expensive operation,
---   like a @send()@ syscall.
-drainChannel :: (Channel c) => c a -> STM [a]
-drainChannel c = go [] where
-    go acc = try (readChannel c) >>= \case
-        Done (Just v) -> go (v : acc)
-        Done Nothing -> pure (reverse acc)
-        Blocked -> if null acc then retry else pure (reverse acc)
-{-# INLINEABLE drainChannel #-}
 
 -- | Writes to the channel, asserting that it hasn't been closed.
 --

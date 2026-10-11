@@ -26,6 +26,12 @@ class Channel c where
     -- | Reads the next value, blocking if empty.
     readChannel :: c a -> STM a
 
+    -- | Drains the channel, blocking if it is empty.
+    --
+    --   Useful for accumulating values to pass in bulk to an expensive operation,
+    --   like a @send()@ syscall.
+    drainChannel :: c a -> STM [a]
+
     -- | Writes the next value, blocking until full.
     writeChannel :: c a -> a -> STM ()
 
@@ -34,6 +40,11 @@ class Channel c where
 
 instance Channel TBQueue where
     readChannel = readTBQueue
+
+    drainChannel c = do
+        vs <- flushTBQueue c
+        when (null vs) retry
+        pure vs
 
     writeChannel = writeTBQueue
 
@@ -50,6 +61,8 @@ instance Channel TBQueue where
 
 instance Channel TMVar where
     readChannel = takeTMVar
+
+    drainChannel = fmap (: []) <$> takeTMVar
 
     writeChannel = putTMVar
 

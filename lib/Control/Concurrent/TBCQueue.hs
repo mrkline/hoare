@@ -4,6 +4,7 @@ module Control.Concurrent.TBCQueue(
     newTBCQueue,
     newTBCQueueIO,
     readTBCQueue,
+    drainTBCQueue,
     writeTBCQueue,
     overwriteTBCQueue,
     closeTBCQueue,
@@ -38,6 +39,17 @@ readTBCQueue c = tryReadTBQueue c.q >>= \case
         if stillOpen
             then retry
             else pure Nothing
+
+drainTBCQueue :: TBCQueue a -> STM [a]
+drainTBCQueue c = do
+    f <- flushTBQueue c.q
+    if null f
+        then do
+            stillOpen <- readTVar c.open
+            if stillOpen
+                then retry
+                else pure []
+        else pure f
 
 writeTBCQueue :: TBCQueue a -> a -> STM Bool
 writeTBCQueue c !v = do
