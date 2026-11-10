@@ -32,9 +32,9 @@ common shared
                  -Wno-missing-import-lists
                  -Wno-missing-kind-signatures
                  -Wno-missing-local-signatures
+                 -Wno-missing-poly-kind-signatures
                  -Wno-missing-role-annotations
                  -Wno-missing-safe-haskell-mode
-                 -Wno-monomorphism-restriction
                  -Wno-safe
                  -Wno-type-defaults
                  -Wno-unsafe
@@ -47,7 +47,9 @@ library
     import: shared
     exposed-modules: Control.Concurrent.Channel
                      Control.Concurrent.Channel.Endless
+                     Control.Concurrent.Channel.Endless.Split
                      Control.Concurrent.Channel.Overwrite
+                     Control.Concurrent.Channel.Split
                      Control.Concurrent.Channel.Try
                      Control.Concurrent.TBCQueue
                      Control.Concurrent.TCSlot
