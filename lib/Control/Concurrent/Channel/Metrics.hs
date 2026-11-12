@@ -1,0 +1,89 @@
+-- | Experiment: What metrics might we want to collect at handoffs between threads?
+module Control.Concurrent.Channel.Metrics (
+    ReaderMetrics(..),
+    newReaderMetrics,
+    readChannel,
+    drainChannel,
+    WriterMetrics(..),
+    newWriterMetrics,
+    writeChannel,
+    overwriteChannel
+) where
+
+import Control.Concurrent.STM
+import Data.Functor ((<&>))
+import Data.Maybe
+import Data.Word
+import System.Clock.Seconds
+
+import Control.Concurrent.Channel qualified as C
+import Control.Concurrent.Channel.Overwrite
+import Control.Concurrent.Channel.Split (Reader, Writer)
+import Control.Concurrent.Channel.Split qualified as CS
+import Control.Concurrent.Channel.Try
+
+data ReaderMetrics = ReaderMetrics {
+    elapsedWait :: !Seconds,
+    totalRead :: !Word64,
+    waitedFor :: !Word64
+}
+
+newReaderMetrics :: ReaderMetrics
+newReaderMetrics = ReaderMetrics 0 0 0
+
+mlen :: Maybe a -> Word64
+mlen j = if isJust j then 1 else 0
+
+delayedReader :: Word64 -> Seconds -> ReaderMetrics -> ReaderMetrics
+delayedReader n dt m = if wasFirst then m1 else mrest where
+    wasFirst = m.totalRead == 0
+    -- Don't count blocking for the first item against our wait.
+    m1 = ReaderMetrics{elapsedWait = 0, totalRead = n, waitedFor = 0}
+    mrest = m{
+        elapsedWait = m.elapsedWait + dt,
+        totalRead = m.totalRead + n,
+        waitedFor = m.waitedFor + n
+        }
+
+readChannel :: (C.Channel c) => Reader c a -> ReaderMetrics -> IO (Maybe a, ReaderMetrics)
+readChannel r !m = timedAtomically (CS.readChannel r) <&> \case
+    (v, Nothing) -> (v, m{totalRead = m.totalRead + mlen v})
+    (v, Just dt) -> (v, delayedReader (mlen v) dt m)
+
+wlen :: [a] -> Word64
+wlen vs = fromIntegral $ length vs
+
+drainChannel :: (C.Channel c) => Reader c a -> ReaderMetrics -> IO ([a], ReaderMetrics)
+drainChannel r !m = timedAtomically (CS.drainChannel r) <&> \case
+    (vs, Nothing) -> (vs, m{totalRead = m.totalRead + wlen vs})
+    (vs, Just dt) -> (vs, delayedReader (wlen vs) dt m)
+
+data WriterMetrics = WriterMetrics {
+    elapsedBlocked :: !Seconds,
+    totalWritten :: !Word64,
+    wereBlocked :: !Word64
+}
+
+newWriterMetrics :: WriterMetrics
+newWriterMetrics = WriterMetrics 0 0 0
+
+-- Substantially simpler than `delayedReader` since a channel presumably never starts blocked,
+-- so we don't have to ignore the first guy.
+delayedWriter :: Seconds -> WriterMetrics -> WriterMetrics
+delayedWriter dt m = m{
+    elapsedBlocked = m.elapsedBlocked + dt,
+    totalWritten = m.totalWritten + 1,
+    wereBlocked = m.wereBlocked + 1
+    }
+
+writeChannel :: (C.Channel c) => Writer c a -> a -> WriterMetrics -> IO (Bool, WriterMetrics)
+writeChannel w v !m = timedAtomically (CS.writeChannel w v) <&> \case
+    (True, Nothing) -> (True, m{totalWritten = m.totalWritten + 1})
+    (True, Just dt) -> (True, delayedWriter dt m)
+    (False, Nothing) -> (False, m)
+    (False, Just dt) -> (False, m{elapsedBlocked = m.elapsedBlocked + dt})
+
+overwriteChannel :: (C.Channel c) => Writer c a -> a -> WriterMetrics -> STM (OverwriteResult a, WriterMetrics)
+overwriteChannel w v !m = CS.overwriteChannel w v >>= \case
+    Closed -> pure (Closed, m)
+    o -> pure (o, m{totalWritten = m.totalWritten + 1})

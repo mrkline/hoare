@@ -14,6 +14,8 @@ description:
 
     - An "ended" API on top of the above, using newtypes to distinguish
       the producer side from the consumer side.
+
+    - Some wrappers to gather metrics (items produced/consumed, wait times)
 version: 0.2.0.0
 license: Zlib
 author: Matt Kline
@@ -51,6 +53,7 @@ library
     exposed-modules: Control.Concurrent.Channel
                      Control.Concurrent.Channel.Endless
                      Control.Concurrent.Channel.Endless.Split
+                     Control.Concurrent.Channel.Metrics
                      Control.Concurrent.Channel.Overwrite
                      Control.Concurrent.Channel.Split
                      Control.Concurrent.Channel.Try
@@ -60,5 +63,6 @@ library
     hs-source-dirs: lib
     build-depends: base >=4.20 && < 5,
                    async >= 2.2 && < 3,
+                   clock >= 0.8.4 && < 0.9,
                    deepseq >= 1.5 && < 2,
                    stm >= 2.5 && < 3,
