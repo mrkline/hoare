@@ -11,6 +11,9 @@ description:
       `TBQueue` and `TMVar` as /channels/ between threads.
 
     - A /closeable/ @TBCQueue@ and @TCSlot@ for programs where the input ends.
+
+    - An "ended" API on top of the above, using newtypes to distinguish
+      the producer side from the consumer side.
 version: 0.2.0.0
 license: Zlib
 author: Matt Kline
