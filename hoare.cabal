@@ -20,7 +20,7 @@ author: Matt Kline
 maintainer: matt@bitbashing.io
 category: Concurrency
 build-type: Simple
-tested-with: GHC==9.10.3
+tested-with: GHC==9.12.4
 
 source-repository head
     type:     git

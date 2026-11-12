@@ -1,7 +1,0 @@
-resolver: lts-24.6
-
-packages:
-- .
-
-ghc-options:
-  "$everything": -O2
