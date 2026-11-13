@@ -7,11 +7,20 @@ module Control.Concurrent.Channel.Metrics (
     WriterMetrics(..),
     newWriterMetrics,
     writeChannel,
-    overwriteChannel
+    overwriteChannel,
+    consumeChannel,
+    stateConsumeChannel,
+    feedChannel,
+    evalFeedChannel
 ) where
 
+import Control.Concurrent.Async
 import Control.Concurrent.STM
+import Control.DeepSeq
+import Control.Exception (evaluate)
+import Control.Monad
 import Data.Functor ((<&>))
+import Data.IORef
 import Data.Maybe
 import Data.Word
 import System.Clock.Seconds
@@ -87,3 +96,41 @@ overwriteChannel :: (C.Channel c) => Writer c a -> a -> WriterMetrics -> STM (Ov
 overwriteChannel w v !m = CS.overwriteChannel w v >>= \case
     Closed -> pure (Closed, m)
     o -> pure (o, m{totalWritten = m.totalWritten + 1})
+
+consumeChannel :: (C.Channel c) => Reader c a -> (a -> IO ()) -> IO ReaderMetrics
+consumeChannel r f = go newReaderMetrics where
+    go :: ReaderMetrics -> IO ReaderMetrics
+    go !m = readChannel r m >>= \case
+        (Just v, m') -> f v >> go m'
+        (Nothing, m') -> pure m'
+
+stateConsumeChannel :: forall a c s. (C.Channel c) => Reader c a -> s -> (s -> a -> IO s) -> IO (s, ReaderMetrics)
+stateConsumeChannel r initialState f = go initialState newReaderMetrics where
+    go :: s -> ReaderMetrics -> IO (s, ReaderMetrics)
+    go !state !m = readChannel r m >>= \case
+        (Just v, m') -> do
+            next <- f state v
+            go next m'
+        (Nothing, m') -> pure (state, m')
+
+feedChannel' :: (C.Channel c) => Writer c a -> IO (Maybe a) -> IORef WriterMetrics -> IO ()
+feedChannel' w f mr = f >>= \case
+    Just v -> do
+        m <- readIORef mr
+        (stillOpen, m') <- writeChannel w v m
+        writeIORef mr m'
+        when stillOpen $ feedChannel' w f mr
+    Nothing -> atomically $ CS.closeChannel w
+
+feedChannel :: (C.Channel c) => Writer c a -> IO (Maybe a) -> IO WriterMetrics
+feedChannel w f = do
+    -- See Channel's
+    let chanClosed = atomically $ CS.isClosedChannel w >>= check
+    mr <- newIORef newWriterMetrics
+    race_ (feedChannel' w f mr) chanClosed
+    readIORef mr
+
+evalFeedChannel :: (C.Channel c, NFData a) => Writer c a -> IO (Maybe a) -> IO WriterMetrics
+evalFeedChannel w f = feedChannel w f' where
+    f' = f >>= evaluate . force
+{-# INLINE evalFeedChannel #-}
