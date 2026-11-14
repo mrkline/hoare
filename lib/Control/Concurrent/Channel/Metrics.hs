@@ -9,6 +9,7 @@ module Control.Concurrent.Channel.Metrics (
     writeChannel,
     overwriteChannel,
     consumeChannel,
+    consumeChannelBatches,
     stateConsumeChannel,
     feedChannel,
     evalFeedChannel
@@ -103,6 +104,13 @@ consumeChannel r f = go newReaderMetrics where
     go !m = readChannel r m >>= \case
         (Just v, m') -> f v >> go m'
         (Nothing, m') -> pure m'
+
+consumeChannelBatches :: (C.Channel c) => Reader c a -> ([a] -> IO ()) -> IO ReaderMetrics
+consumeChannelBatches r f = go newReaderMetrics where
+    go :: ReaderMetrics -> IO ReaderMetrics
+    go !m = drainChannel r m >>= \case
+        ([], m') -> pure m'
+        (vs, m') -> f vs >> go m'
 
 stateConsumeChannel :: forall a c s. (C.Channel c) => Reader c a -> s -> (s -> a -> IO s) -> IO (s, ReaderMetrics)
 stateConsumeChannel r initialState f = go initialState newReaderMetrics where

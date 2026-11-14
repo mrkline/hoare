@@ -25,6 +25,7 @@ module Control.Concurrent.Channel.Split(
     evalOverwriteChannel,
     evalOverwriteChannel',
     consumeChannel,
+    consumeChannelBatches,
     stateConsumeChannel,
     feedChannel,
     evalFeedChannel,
@@ -107,6 +108,9 @@ evalOverwriteChannel' = C.evalOverwriteChannel' . unWriter
 
 consumeChannel :: (C.Channel c) => Reader c a -> (a -> IO ()) -> IO ()
 consumeChannel = C.consumeChannel . unReader
+
+consumeChannelBatches :: (C.Channel c) => Reader c a -> ([a] -> IO ()) -> IO ()
+consumeChannelBatches = C.consumeChannelBatches . unReader
 
 stateConsumeChannel :: (C.Channel c) => Reader c a -> s -> (s -> a -> IO s) -> IO s
 stateConsumeChannel = C.stateConsumeChannel . unReader

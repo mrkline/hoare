@@ -10,6 +10,7 @@ module Control.Concurrent.Channel(
     evalOverwriteChannel,
     evalOverwriteChannel',
     consumeChannel,
+    consumeChannelBatches,
     stateConsumeChannel,
     feedChannel,
     evalFeedChannel,
@@ -138,6 +139,16 @@ consumeChannel :: (Channel c) => c a -> (a -> IO ()) -> IO ()
 consumeChannel c f = fix $ \loop -> atomically (readChannel c) >>= \case
     Just v -> f v >> loop
     Nothing -> pure ()
+
+-- | Consume the given channel until it closes, passing batches of values to the given action.
+--
+-- Each batch is all the values in the channel at the time of the read (see `drainChannel`).
+-- When the consumer falls behind, this uses fewer STM transactions than `consumeChannel`
+-- at the cost of weaker backpressure.
+consumeChannelBatches :: (Channel c) => c a -> ([a] -> IO ()) -> IO ()
+consumeChannelBatches c f = fix $ \loop -> atomically (drainChannel c) >>= \case
+    [] -> pure ()
+    vs -> f vs >> loop
 
 -- | Consume the given channel until it closes,
 -- with each action updating some state. Returns the final state.
