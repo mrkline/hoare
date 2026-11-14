@@ -10,7 +10,10 @@ module Control.Concurrent.Channel.Metrics (
     overwriteChannel,
     consumeChannel,
     consumeChannelBatches,
+    consumeChannelBatches',
     stateConsumeChannel,
+    stateConsumeChannelBatches,
+    stateConsumeChannelBatches',
     feedChannel,
     evalFeedChannel
 ) where
@@ -112,6 +115,9 @@ consumeChannelBatches r f = go newReaderMetrics where
         ([], m') -> pure m'
         (vs, m') -> f vs >> go m'
 
+consumeChannelBatches' :: (C.Channel c) => Reader c a -> (a -> IO ()) -> IO ReaderMetrics
+consumeChannelBatches' r f = consumeChannelBatches r $ mapM_ f
+
 stateConsumeChannel :: forall a c s. (C.Channel c) => Reader c a -> s -> (s -> a -> IO s) -> IO (s, ReaderMetrics)
 stateConsumeChannel r initialState f = go initialState newReaderMetrics where
     go :: s -> ReaderMetrics -> IO (s, ReaderMetrics)
@@ -120,6 +126,18 @@ stateConsumeChannel r initialState f = go initialState newReaderMetrics where
             next <- f state v
             go next m'
         (Nothing, m') -> pure (state, m')
+
+stateConsumeChannelBatches :: forall a c s. (C.Channel c) => Reader c a -> s -> (s -> [a] -> IO s) -> IO (s, ReaderMetrics)
+stateConsumeChannelBatches r initialState f = go initialState newReaderMetrics where
+    go :: s -> ReaderMetrics -> IO (s, ReaderMetrics)
+    go !state !m = drainChannel r m >>= \case
+        ([], m') -> pure (state, m')
+        (vs, m') -> do
+            next <- f state vs
+            go next m'
+
+stateConsumeChannelBatches' :: (C.Channel c) => Reader c a -> s -> (s -> a -> IO s) -> IO (s, ReaderMetrics)
+stateConsumeChannelBatches' r initialState f = stateConsumeChannelBatches r initialState $ foldM (\ !s v -> f s v)
 
 feedChannel' :: (C.Channel c) => Writer c a -> IO (Maybe a) -> IORef WriterMetrics -> IO ()
 feedChannel' w f mr = f >>= \case

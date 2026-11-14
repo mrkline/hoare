@@ -11,7 +11,10 @@ module Control.Concurrent.Channel(
     evalOverwriteChannel',
     consumeChannel,
     consumeChannelBatches,
+    consumeChannelBatches',
     stateConsumeChannel,
+    stateConsumeChannelBatches,
+    stateConsumeChannelBatches',
     feedChannel,
     evalFeedChannel,
     pipeline,
@@ -150,6 +153,13 @@ consumeChannelBatches c f = fix $ \loop -> atomically (drainChannel c) >>= \case
     [] -> pure ()
     vs -> f vs >> loop
 
+-- | `consumeChannelBatches`, but with an action for each value instead of each batch.
+--
+-- This has the same interface as `consumeChannel`,
+-- but uses fewer STM transactions when the consumer falls behind.
+consumeChannelBatches' :: (Channel c) => c a -> (a -> IO ()) -> IO ()
+consumeChannelBatches' c f = consumeChannelBatches c $ mapM_ f
+
 -- | Consume the given channel until it closes,
 -- with each action updating some state. Returns the final state.
 stateConsumeChannel :: (Channel c) => c a -> s -> (s -> a -> IO s) -> IO s
@@ -158,6 +168,22 @@ stateConsumeChannel c !state f = atomically (readChannel c) >>= \case
         next <- f state v
         stateConsumeChannel c next f
     Nothing -> pure state
+
+-- | `consumeChannelBatches`, but with each action updating some state.
+-- Returns the final state.
+stateConsumeChannelBatches :: (Channel c) => c a -> s -> (s -> [a] -> IO s) -> IO s
+stateConsumeChannelBatches c !state f = atomically (drainChannel c) >>= \case
+    [] -> pure state
+    vs -> do
+        next <- f state vs
+        stateConsumeChannelBatches c next f
+
+-- | `stateConsumeChannelBatches`, but with an action for each value instead of each batch.
+--
+-- This has the same interface as `stateConsumeChannel`,
+-- but uses fewer STM transactions when the consumer falls behind.
+stateConsumeChannelBatches' :: (Channel c) => c a -> s -> (s -> a -> IO s) -> IO s
+stateConsumeChannelBatches' c state f = stateConsumeChannelBatches c state $ foldM (\ !s v -> f s v)
 
 feedChannel' :: (Channel c) => c a -> IO (Maybe a) -> IO ()
 feedChannel' c f = f >>= \case

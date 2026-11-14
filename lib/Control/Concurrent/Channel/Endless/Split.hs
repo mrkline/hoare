@@ -16,7 +16,10 @@ module Control.Concurrent.Channel.Endless.Split(
     evalOverwriteChannel,
     consumeChannel,
     consumeChannelBatches,
+    consumeChannelBatches',
     stateConsumeChannel,
+    stateConsumeChannelBatches,
+    stateConsumeChannelBatches',
     feedChannel,
     evalFeedChannel,
     pipeline,
@@ -66,8 +69,17 @@ consumeChannel = E.consumeChannel . unReader
 consumeChannelBatches :: (E.Channel c) => Reader c a -> ([a] -> IO ()) -> IO ()
 consumeChannelBatches = E.consumeChannelBatches . unReader
 
+consumeChannelBatches' :: (E.Channel c) => Reader c a -> (a -> IO ()) -> IO ()
+consumeChannelBatches' = E.consumeChannelBatches' . unReader
+
 stateConsumeChannel :: (E.Channel c) => Reader c a -> s -> (s -> a -> IO s) -> IO ()
 stateConsumeChannel = E.stateConsumeChannel . unReader
+
+stateConsumeChannelBatches :: (E.Channel c) => Reader c a -> s -> (s -> [a] -> IO s) -> IO ()
+stateConsumeChannelBatches = E.stateConsumeChannelBatches . unReader
+
+stateConsumeChannelBatches' :: (E.Channel c) => Reader c a -> s -> (s -> a -> IO s) -> IO ()
+stateConsumeChannelBatches' = E.stateConsumeChannelBatches' . unReader
 
 feedChannel :: (E.Channel c) => Writer c a -> IO a -> IO ()
 feedChannel = E.feedChannel . unWriter

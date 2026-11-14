@@ -10,7 +10,10 @@ module Control.Concurrent.Channel.Endless(
     evalOverwriteChannel,
     consumeChannel,
     consumeChannelBatches,
+    consumeChannelBatches',
     stateConsumeChannel,
+    stateConsumeChannelBatches,
+    stateConsumeChannelBatches',
     feedChannel,
     evalFeedChannel,
     pipeline,
@@ -95,11 +98,32 @@ consumeChannel c f = forever $ atomically (readChannel c) >>= f
 consumeChannelBatches :: (Channel c) => c a -> ([a] -> IO ()) -> IO ()
 consumeChannelBatches c f = forever $ atomically (drainChannel c) >>= f
 
+-- | `consumeChannelBatches`, but with an action for each value instead of each batch.
+--
+-- This has the same interface as `consumeChannel`,
+-- but uses fewer STM transactions when the consumer falls behind.
+consumeChannelBatches' :: (Channel c) => c a -> (a -> IO ()) -> IO ()
+consumeChannelBatches' c f = consumeChannelBatches c $ mapM_ f
+
 stateConsumeChannel :: (Channel c) => c a -> s -> (s -> a -> IO s) -> IO ()
 stateConsumeChannel c !state f = do
     v <- atomically (readChannel c)
     next <- f state v
     stateConsumeChannel c next f
+
+-- | `consumeChannelBatches`, but with each action updating some state.
+stateConsumeChannelBatches :: (Channel c) => c a -> s -> (s -> [a] -> IO s) -> IO ()
+stateConsumeChannelBatches c !state f = do
+    vs <- atomically (drainChannel c)
+    next <- f state vs
+    stateConsumeChannelBatches c next f
+
+-- | `stateConsumeChannelBatches`, but with an action for each value instead of each batch.
+--
+-- This has the same interface as `stateConsumeChannel`,
+-- but uses fewer STM transactions when the consumer falls behind.
+stateConsumeChannelBatches' :: (Channel c) => c a -> s -> (s -> a -> IO s) -> IO ()
+stateConsumeChannelBatches' c state f = stateConsumeChannelBatches c state $ foldM (\ !s v -> f s v)
 
 feedChannel :: (Channel c) => c a -> IO a -> IO ()
 feedChannel c f = forever $ f >>= atomically . writeChannel c
