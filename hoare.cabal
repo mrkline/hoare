@@ -16,8 +16,9 @@ description:
       the producer side from the consumer side.
 
     - Some wrappers to gather metrics (items produced/consumed, wait times)
-version: 0.2.0.0
+version: 0.2.1
 license: Zlib
+license-file: LICENSE.txt
 author: Matt Kline
 maintainer: matt@bitbashing.io
 category: Concurrency
