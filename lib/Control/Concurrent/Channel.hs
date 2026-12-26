@@ -26,7 +26,7 @@ import Control.Concurrent.Channel.Overwrite
 import Control.Concurrent.STM
 import Control.Concurrent.TBCQueue
 import Control.Concurrent.TCSlot
-import Control.Exception (evaluate, finally)
+import Control.Exception
 import Control.DeepSeq
 import Control.Monad
 import Data.Function (fix)
@@ -209,14 +209,23 @@ evalFeedChannel c f = feedChannel c f' where
     f' = f >>= evaluate . force
 {-# INLINE evalFeedChannel #-}
 
--- | Create a channel with the given action,
--- then wire it to the given producer and consumer.
+-- | Create a channel with the given action, then wire it to the given producer and consumer.
+--
+-- The channel closes when either side returns.
 pipeline :: (Channel c) => IO (c a) -> (c a -> IO x) -> (c a -> IO y) -> IO (x, y)
 pipeline new producer consumer = do
     c <- new
-    let producer' = producer c `finally` atomically (closeChannel c)
-    let consumer' = consumer c `finally` atomically (closeChannel c)
-    concurrently producer' consumer'
+    let producer' = producer c <* atomically (closeChannel c)
+    let consumer' = consumer c <* atomically (closeChannel c)
+    -- `concurrently`, but closes the channel between cancelling threads and waiting for them
+    -- as a cheap guard against goofballs who might block on the channel in `finally`.
+    mask $ \restore ->
+        withAsync (restore producer') $ \p ->
+        withAsync (restore consumer') $ \q ->
+            restore (waitBoth p q) `onException` uninterruptibleMask_ (do
+                throwTo (asyncThreadId p) AsyncCancelled
+                throwTo (asyncThreadId q) AsyncCancelled
+                atomically $ closeChannel c)
 
 -- | `pipeline`, but ignore the results.
 pipeline_ :: (Channel c) => IO (c a) -> (c a -> IO x) -> (c a -> IO y) -> IO ()
