@@ -29,6 +29,7 @@ import Control.Concurrent.TCSlot
 import Control.Exception
 import Control.DeepSeq
 import Control.Monad
+import Data.Either (isLeft)
 import Data.Function (fix)
 import Data.Maybe (maybeToList)
 
@@ -219,13 +220,23 @@ pipeline new producer consumer = do
     let consumer' = consumer c <* atomically (closeChannel c)
     -- `concurrently`, but closes the channel between cancelling threads and waiting for them
     -- as a cheap guard against goofballs who might block on the channel in `finally`.
-    mask $ \restore ->
+    --
+    -- The exception-juggling with `try` -> `either throwIO` is a workaround:
+    -- async <= 2.2.6 rethrows from inside a `catch` handler,
+    -- which nests a copy of the exception in its own context.
+    -- Since base 4.22.1, each `withAsync` then doubles the length of the error message.
+    --
+    -- Fixed in upstream async, so this is hopefully short-lived until that's released.
+    res <- mask $ \restore ->
         withAsync (restore producer') $ \p ->
-        withAsync (restore consumer') $ \q ->
-            restore (waitBoth p q) `onException` uninterruptibleMask_ (do
+        withAsync (restore consumer') $ \q -> do
+            r <- try @SomeException . restore $ waitBoth p q
+            when (isLeft r) . uninterruptibleMask_ $ do
                 throwTo (asyncThreadId p) AsyncCancelled
                 throwTo (asyncThreadId q) AsyncCancelled
-                atomically $ closeChannel c)
+                atomically $ closeChannel c
+            pure r
+    either throwIO pure res
 
 -- | `pipeline`, but ignore the results.
 pipeline_ :: (Channel c) => IO (c a) -> (c a -> IO x) -> (c a -> IO y) -> IO ()
